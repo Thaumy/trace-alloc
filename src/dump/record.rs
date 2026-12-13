@@ -32,7 +32,7 @@ enum State {
     HeadE,
     HeadC,
     HeadA,
-    Error(Range<u64>),
+    ErrStart(u64),
 }
 
 pub struct RecordStream<'a, S> {
@@ -64,7 +64,7 @@ where
 
     fn next(&mut self) -> Option<Self::Item> {
         let stream = &mut self.stream;
-        loop {
+        'main: loop {
             match &mut self.state {
                 State::HeadC => {
                     let mut counts = [0; 5];
@@ -75,8 +75,8 @@ where
                         let err_start = stream.offset;
                         for b in &mut buf {
                             let Some(byte) = stream.next() else {
-                                self.state = State::Pending;
-                                return Some(Err(err_start..stream.offset));
+                                self.state = State::ErrStart(err_start);
+                                continue 'main;
                             };
                             *b = byte;
                         }
@@ -96,8 +96,8 @@ where
                         let err_start = stream.offset;
                         for b in &mut buf {
                             let Some(byte) = stream.next() else {
-                                self.state = State::Pending;
-                                return Some(Err(err_start..stream.offset));
+                                self.state = State::ErrStart(err_start);
+                                continue 'main;
                             };
                             *b = byte;
                         }
@@ -109,8 +109,8 @@ where
                         let err_start = stream.offset;
                         for b in &mut buf {
                             let Some(byte) = stream.next() else {
-                                self.state = State::Pending;
-                                return Some(Err(err_start..stream.offset));
+                                self.state = State::ErrStart(err_start);
+                                continue 'main;
                             };
                             *b = byte;
                         }
@@ -127,8 +127,8 @@ where
                         let mut buf = [0; 8];
                         for b in &mut buf {
                             let Some(byte) = stream.next() else {
-                                self.state = State::Pending;
-                                return Some(Err(err_start..stream.offset));
+                                self.state = State::ErrStart(err_start);
+                                continue 'main;
                             };
                             *b = byte;
                         }
@@ -140,8 +140,8 @@ where
                         let mut buf = [0; 2];
                         for b in &mut buf {
                             let Some(byte) = stream.next() else {
-                                self.state = State::Pending;
-                                return Some(Err(err_start..stream.offset));
+                                self.state = State::ErrStart(err_start);
+                                continue 'main;
                             };
                             *b = byte;
                         }
@@ -152,8 +152,8 @@ where
                     let err_start = stream.offset;
                     for _ in 0..len {
                         let Some(byte) = stream.next() else {
-                            self.state = State::Pending;
-                            return Some(Err(err_start..stream.offset));
+                            self.state = State::ErrStart(err_start);
+                            continue 'main;
                         };
                         path.push(byte);
                     }
@@ -167,38 +167,23 @@ where
                         b'c' => State::HeadC,
                         b'a' => State::HeadA,
                         b'e' => State::HeadE,
-                        _ => {
-                            let end = stream.offset;
-                            State::Error(end - 1..end)
-                        }
+                        _ => State::ErrStart(stream.offset - 1),
                     };
                 }
-                State::Error(range) => {
-                    let b = stream.next();
-                    range.end = stream.offset;
-                    let Some(b) = b else {
-                        let range = range.clone();
+                State::ErrStart(err_start) => {
+                    let err_start = *err_start;
+                    let Some(b) = stream.next() else {
+                        // EOF
                         self.state = State::Pending;
-                        return Some(Err(range));
+                        return Some(Err(err_start..stream.offset));
                     };
                     match b {
-                        b'c' => {
-                            let range = range.clone();
-                            self.state = State::HeadC;
-                            return Some(Err(range));
-                        }
-                        b'a' => {
-                            let range = range.clone();
-                            self.state = State::HeadA;
-                            return Some(Err(range));
-                        }
-                        b'e' => {
-                            let range = range.clone();
-                            self.state = State::HeadE;
-                            return Some(Err(range));
-                        }
-                        _ => {}
+                        b'c' => self.state = State::HeadC,
+                        b'a' => self.state = State::HeadA,
+                        b'e' => self.state = State::HeadE,
+                        _ => continue,
                     };
+                    return Some(Err(err_start..stream.offset));
                 }
             }
         }
